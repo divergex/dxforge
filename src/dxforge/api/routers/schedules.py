@@ -7,7 +7,7 @@ from sqlalchemy import select
 from dxforge.api.schemas import ScheduleCreate, ScheduleOut
 from dxforge.auth.dependencies import TenantContext, get_current_tenant
 from dxforge.db.models import Function, Schedule, Version
-from dxforge.executor import BACKENDS
+from dxforge.executor import BACKENDS, HOST
 from dxforge.scheduler import wakeup
 from dxforge.scheduler.cron import parse_rule, utcnow
 
@@ -30,6 +30,10 @@ def _validate_target(context: TenantContext, body: ScheduleCreate) -> None:
     function = context.session.get(Function, body.function_id)
     if function is None:
         raise HTTPException(status_code=404, detail="function not found")
+    if body.executor_backend == HOST and (function.ports or function.volumes):
+        raise HTTPException(
+            status_code=422, detail="a function with ports or volumes needs the docker executor"
+        )
     if body.version_id is not None:
         version = context.session.get(Version, body.version_id)
         if version is None or version.project_id != function.project_id:

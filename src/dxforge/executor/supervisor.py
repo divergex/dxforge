@@ -14,15 +14,19 @@ import tarfile
 import time
 import traceback
 import uuid
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from types import FrameType
-from typing import final
+from typing import cast, final
 
 from dxforge.config import settings
 from dxforge.db.models import Execution, Function, Version
 from dxforge.db.session import session_factory
-from dxforge.executor import EXECUTORS, HOST, host_process, run_dir
+from dxforge.executor import HOST, host_process, run_dir
+from dxforge.executor.docker_executor import ContainerSpec, DockerExecutor, supervise
+from dxforge.executor.environment import settings_environment
 from dxforge.executor.host_process import Outcome
+from dxforge.executor.mesh import MeshRegistration
 from dxforge.executor.sandbox import fetch_decrypt_to_file
 from dxforge.scheduler.cron import utcnow
 
@@ -37,6 +41,11 @@ class _Job:
     hard_timeout_seconds: int | None
     health_url: str | None
     alive_timeout_seconds: int
+    env: dict[str, str]
+    spec: ContainerSpec
+    mesh: dict[str, object] | None
+    tenant_tag: str
+    function_name: str
 
 
 @final
@@ -82,6 +91,16 @@ class Supervisor:
                 hard_timeout_seconds=function.hard_timeout_seconds,
                 health_url=function.health_url,
                 alive_timeout_seconds=function.alive_timeout_seconds,
+                env=settings_environment(self._tenant_id, function, version),
+                spec=ContainerSpec(
+                    ports=tuple(function.ports),
+                    volumes=tuple(function.volumes),
+                    scope=str(function.id),
+                    label=str(self._execution_id),
+                ),
+                mesh=function.mesh,
+                tenant_tag=f"tenant:{self._tenant_id}",
+                function_name=function.name,
             )
         finally:
             session.close()
@@ -89,7 +108,7 @@ class Supervisor:
     def _run(self, job: _Job) -> Outcome:
         if job.backend == HOST:
             return self._run_host(job)
-        return self._run_blocking(job)
+        return self._run_docker(job)
 
     def _run_host(self, job: _Job) -> Outcome:
         directory = run_dir.run_dir(self._execution_id)
@@ -107,7 +126,7 @@ class Supervisor:
             (directory / "stderr.log").open("ab") as stderr,
         ):
             try:
-                process = host_process.spawn(job.command, code_dir, stdout, stderr)
+                process = host_process.spawn(job.command, code_dir, stdout, stderr, job.env)
             except OSError as exc:
                 _ = stderr.write(f"cannot start {job.command[0]!r}: {exc}\n".encode())
                 return Outcome("failed", 127)
@@ -122,21 +141,42 @@ class Supervisor:
                 should_stop=self._should_stop,
             )
 
-    def _run_blocking(self, job: _Job) -> Outcome:
-        """Run-to-completion backends (docker): hard timeout only, no health or stop."""
+    def _run_docker(self, job: _Job) -> Outcome:
         directory = run_dir.run_dir(self._execution_id)
         artifact = fetch_decrypt_to_file(job.version)
         try:
-            result = EXECUTORS[job.backend].run(
-                artifact, job.version, job.command, job.hard_timeout_seconds
-            )
+            run = DockerExecutor().start(artifact, job.version, job.command, job.env, job.spec)
         finally:
             shutil.rmtree(artifact.parent, ignore_errors=True)
-        _ = (directory / "stdout.log").write_text(result.stdout)
-        _ = (directory / "stderr.log").write_text(result.stderr)
-        if result.exit_code == host_process.TIMEOUT_EXIT_CODE:
-            return Outcome("timeout", result.exit_code)
-        return Outcome("success" if result.exit_code == 0 else "failed", result.exit_code)
+        with (
+            (directory / "stdout.log").open("ab") as stdout,
+            (directory / "stderr.log").open("ab") as stderr,
+        ):
+            run.follow_logs(stdout, stderr)
+            try:
+                with self._on_mesh(job, run.host_ports):
+                    return supervise(
+                        run,
+                        hard_timeout_seconds=job.hard_timeout_seconds,
+                        grace_seconds=settings.stop_grace_seconds,
+                        should_stop=self._should_stop,
+                    )
+            finally:
+                run.close()
+
+    def _on_mesh(self, job: _Job, host_ports: dict[int, int]) -> AbstractContextManager[object]:
+        if job.mesh is None or not settings.mesh_url or not job.spec.ports:
+            return nullcontext()
+        port = host_ports.get(job.spec.ports[0])
+        if port is None:
+            return nullcontext()
+        tags = [str(tag) for tag in cast("list[object]", job.mesh.get("tags", []))]
+        return MeshRegistration(
+            settings.mesh_url,
+            str(job.mesh.get("name") or job.function_name),
+            f"{job.mesh.get('scheme', 'http')}://127.0.0.1:{port}",
+            [*tags, job.tenant_tag],
+        )
 
     def _should_stop(self) -> bool:
         if self._signalled:

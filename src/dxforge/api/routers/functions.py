@@ -74,6 +74,9 @@ def create_function(
         health_url=body.health_url,
         alive_timeout_seconds=body.alive_timeout_seconds,
         hard_timeout_seconds=body.hard_timeout_seconds,
+        ports=body.ports,
+        volumes=body.volumes,
+        mesh=body.mesh.model_dump() if body.mesh else None,
     )
     context.session.add(function)
     context.session.commit()
@@ -116,6 +119,9 @@ def update_function(
     function.health_url = body.health_url
     function.alive_timeout_seconds = body.alive_timeout_seconds
     function.hard_timeout_seconds = body.hard_timeout_seconds
+    function.ports = body.ports
+    function.volumes = body.volumes
+    function.mesh = body.mesh.model_dump() if body.mesh else None
     context.session.commit()
     context.session.refresh(function)
     return function

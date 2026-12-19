@@ -340,12 +340,13 @@ def test_docker_build_tool_execution() -> None:
         {"Dockerfile": b"FROM alpine:3.19\nCMD echo from-image\n", "main.py": b""},
         build_tool="docker",
     )
-    function_id = _create_function(headers, project_id, version_id)
+    function_id = _create_function(headers, project_id, version_id, ["echo", "chosen-by-function"])
     schedule = _create_schedule(headers, function_id, executor_backend="docker")
     execution = _wait_finished(tenant_id, _fire(tenant_id, schedule))
     assert execution.status == "success"
     assert execution.exit_code == 0
-    assert "from-image" in execution.stdout
+    assert "chosen-by-function" in execution.stdout
+    assert "from-image" not in execution.stdout
     assert _leftover_ephemeral() == []
 
 

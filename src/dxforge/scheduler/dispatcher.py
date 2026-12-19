@@ -7,6 +7,7 @@ executions left behind by a previous worker run.
 """
 
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -102,10 +103,12 @@ def _claim_if_due(
 
 def _spawn_supervisor(tenant_id: uuid.UUID, execution_id: uuid.UUID) -> int:
     directory = run_dir.create(execution_id)
+    env = {**os.environ, "FORGE_MESH_URL": settings.mesh_url}
     with (directory / "supervisor.log").open("wb") as log:
         process = subprocess.Popen(
             [sys.executable, "-m", _SUPERVISOR_MODULE, str(tenant_id), str(execution_id)],
             cwd=_REPO_ROOT,
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
