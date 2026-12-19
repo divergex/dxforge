@@ -1,0 +1,25 @@
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+
+    # Must be at least dxforge's max_upload_bytes.
+    client_max_body_size ${UI_MAX_UPLOAD};
+
+    location /api/ {
+        proxy_pass ${DXFORGE_API_URL};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_request_buffering off;
+        # Builds run synchronously inside the request.
+        proxy_read_timeout 900s;
+    }
+
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri /index.html;
+    }
+}

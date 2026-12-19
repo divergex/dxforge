@@ -1,0 +1,9 @@
+services:
+  ui:
+    build: .
+    ports:
+      - "8090:8080"
+    environment:
+      DXFORGE_API_URL: ${DXFORGE_API_URL:-http://host.docker.internal:8000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

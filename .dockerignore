@@ -13,3 +13,6 @@ build
 tests
 docs
 .DS_Store
+web
+examples
+inbuilt

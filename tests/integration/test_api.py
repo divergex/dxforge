@@ -96,6 +96,67 @@ def test_project_crud_and_isolation() -> None:
     assert _get(f"/api/v1/projects/{project_id}/versions", headers=headers_b).status_code == 404
 
 
+def test_project_rename_and_delete() -> None:
+    owner = _register("owner")
+    other = _register("other")
+    headers = _auth(owner["api_key"])
+    other_headers = _auth(other["api_key"])
+    project_id, version_id = seed_project_version(engine, uuid.UUID(owner["id"]))
+    function_id = _post(
+        "/api/v1/functions",
+        json=_function_payload(str(project_id), str(version_id)),
+        headers=headers,
+    ).json()["id"]
+
+    path = f"/api/v1/projects/{project_id}"
+    assert _put(path, json={"name": "x"}, headers=other_headers).status_code == 404
+    assert _delete(path, headers=other_headers).status_code == 404
+
+    renamed = _put(path, json={"name": "renamed"}, headers=headers)
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "renamed"
+    assert [p["name"] for p in _get("/api/v1/projects", headers=headers).json()] == ["renamed"]
+
+    assert _delete(path, headers=headers).status_code == 204
+    assert _get("/api/v1/projects", headers=headers).json() == []
+    assert _get(f"/api/v1/functions/{function_id}", headers=headers).status_code == 404
+    assert _delete(path, headers=headers).status_code == 404
+
+
+def test_project_delete_blocked_by_running_execution() -> None:
+    tenant = _register("busy")
+    headers = _auth(tenant["api_key"])
+    tenant_id = uuid.UUID(tenant["id"])
+    project_id, version_id = seed_project_version(engine, tenant_id)
+    function_id = _post(
+        "/api/v1/functions",
+        json=_function_payload(str(project_id), str(version_id)),
+        headers=headers,
+    ).json()["id"]
+    execution_id = uuid.uuid4()
+    with engine.begin() as conn:
+        _ = conn.execute(text(f"SET LOCAL app.tenant_id = '{tenant_id}'"))
+        _ = conn.execute(
+            text(
+                "INSERT INTO executions (id, tenant_id, function_id, version_id, status) "
+                "VALUES (:id, :tid, :fid, :vid, 'running')"
+            ),
+            {"id": execution_id, "tid": str(tenant_id), "fid": function_id, "vid": str(version_id)},
+        )
+
+    path = f"/api/v1/projects/{project_id}"
+    blocked = _delete(path, headers=headers)
+    assert blocked.status_code == 409
+    assert _get("/api/v1/projects", headers=headers).json() != []
+
+    with engine.begin() as conn:
+        _ = conn.execute(text(f"SET LOCAL app.tenant_id = '{tenant_id}'"))
+        _ = conn.execute(
+            text("UPDATE executions SET status = 'success' WHERE id = :id"), {"id": execution_id}
+        )
+    assert _delete(path, headers=headers).status_code == 204
+
+
 def test_function_crud_roundtrip() -> None:
     tenant = _register("crud")
     headers = _auth(tenant["api_key"])
