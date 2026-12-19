@@ -8,10 +8,7 @@ from starlette.types import Scope
 
 
 def web_root() -> Path | None:
-    try:
-        root = Path(str(files("dxforge_web")))
-    except ModuleNotFoundError:
-        return None
+    root = Path(str(files("dxforge") / "console"))
     return root if (root / "index.html").is_file() else None
 
 

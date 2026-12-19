@@ -17,3 +17,4 @@ dist/
 
 uv.lock.envrc
 .envrc
+/src/dxforge/console/

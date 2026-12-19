@@ -30,7 +30,6 @@ license = "MIT"
 readme = "README.md"
 
 [project.optional-dependencies]
-web = ["dxforge-web"]
 dev = [
     "boto3-stubs==1.41.1",
     "pytest>=9.0.1",
@@ -58,6 +57,8 @@ where = ["src"]
     "bootstrap/registry/init.sh",
 ]
 "dxforge.db.migrations" = ["script.py.mako"]
+# the built web console (web/dist, copied here by the release workflow) is served by the API
+"dxforge.console" = ["index.html", "assets/*"]
 
 [tool.pytest.ini_options]
 markers = [

@@ -25,8 +25,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       # PyPI refuses re-uploads, so every release must build a new version. Derive it from the
-      # release tag (e.g. "v0.1.1" -> 0.1.1) for dxforge and dxforge-web alike, and make the
-      # web extra ask for exactly that version.
+      # release tag (e.g. "v0.1.1" -> 0.1.1).
       - name: Set version from release tag
         run: |
           version="${{ github.event.release.tag_name }}"
@@ -35,9 +34,8 @@ jobs:
             echo "release tag '${{ github.event.release.tag_name }}' is not a semantic version" >&2
             exit 1
           }
-          sed -i "s/^version = .*/version = \"$version\"/" pyproject.toml web/pyproject.toml
-          sed -i "s/\"dxforge-web[^\"]*\"/\"dxforge-web==$version\"/" pyproject.toml
-          grep -n '^version\|dxforge-web' pyproject.toml web/pyproject.toml
+          sed -i "s/^version = .*/version = \"$version\"/" pyproject.toml
+          grep -n '^version' pyproject.toml
 
       - name: Build the web console
         working-directory: web
@@ -45,11 +43,12 @@ jobs:
           npm ci
           npm run build
 
+      # the console ships inside the dxforge wheel as the dxforge.console package
       - name: Build release distributions
         run: |
+          cp -r web/dist src/dxforge/console
           python -m pip install build
           python -m build
-          python -m build --wheel --outdir dist web
 
       - name: Upload distributions
         if: ${{ !env.ACT }}

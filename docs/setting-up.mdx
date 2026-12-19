@@ -77,14 +77,14 @@ Every other call sends the key as `Authorization: Bearer <api_key>`. The CLI sto
 
 ## The web console
 
-dxforge has a small web console: projects and versions, functions, schedules, executions with their logs, the mesh, and a settings editor for each function. It is an optional package, `dxforge-web`, that the API serves when it is installed:
+dxforge has a small web console: projects and versions, functions, schedules, executions with their logs, the mesh, and a settings editor for each function. It ships inside the `dxforge` package, and the API serves it:
 
 ```bash
-pip install "dxforge[web]"
+pip install dxforge
 forge run api --dir ~/dxforge-stack      # the console is at http://127.0.0.1:8000/
 ```
 
-Log in with the tenant's API key. The Mesh page lists the services through the API, so it needs `FORGE_MESH_URL` to be set. `FORGE_SERVE_WEB=false` turns the console off while keeping the package installed.
+Log in with the tenant's API key. The Mesh page lists the services through the API, so it needs `FORGE_MESH_URL` to be set. `FORGE_SERVE_WEB=false` turns the console off.
 
 To work on the console itself, run its dev server from the repository, which proxies `/api` to a running API:
 
