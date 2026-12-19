@@ -15,4 +15,4 @@ dist/
 /var/
 /.stack/
 
-uv.lock
+uv.lock.envrc
