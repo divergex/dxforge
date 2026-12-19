@@ -1,0 +1,67 @@
+# dxforge project. Edit by hand or with `forge command ...`.
+schema = 1
+
+[project]
+name = "sma-cross"
+build_tool = "none"
+settings_file = "settings.py"
+verify_settings = true
+
+[commands.run]
+argv = ["python", "strategy.py"]
+kind = "service"
+
+[remote.origin]
+url = "http://127.0.0.1:8000"
+
+[settings.mesh_url]
+type = "str"
+default = "http://127.0.0.1:8080"
+description = "Mesh to discover the feed and the broker on"
+
+[settings.feed]
+type = "str"
+default = "synthetic"
+description = "Name of the mesh service whose bars are listened to"
+
+[settings.broker]
+type = "str"
+default = "paper-broker"
+description = "Name of the mesh service that takes the orders"
+
+[settings.symbol]
+type = "str"
+default = "AAPL"
+description = "Symbol to trade"
+
+[settings.fast]
+type = "int"
+default = 5
+description = "Bars in the fast moving average"
+
+[settings.slow]
+type = "int"
+default = 20
+description = "Bars in the slow moving average"
+
+[settings.shares]
+type = "float"
+default = 10.0
+description = "Position held while the fast average is above the slow one"
+
+[settings.name]
+type = "str"
+default = "sma-cross"
+description = "Name the strategy's records are filed under"
+
+[settings.records_url]
+type = "str"
+default = "http://127.0.0.1:8000"
+description = "dxforge API that keeps the tenant's event records"
+
+# ANCHOR: secret
+[settings.records_key]
+type = "str"
+secret = true
+description = "Tenant API key used to record what the strategy reads and sends"
+# ANCHOR_END: secret

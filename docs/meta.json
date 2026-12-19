@@ -1,0 +1,6 @@
+{
+  "title": "dxforge",
+  "description": "A self-hosted, multi-tenant serverless platform for quantitative research and trading",
+  "root": true,
+  "pages": ["index", "setting-up", "mesh", "services", "connecting", "data-feed"]
+}

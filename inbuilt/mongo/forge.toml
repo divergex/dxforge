@@ -1,0 +1,22 @@
+# dxforge project. Edit by hand or with `forge command ...`.
+# ANCHOR: project
+schema = 1
+
+[project]
+name = "mongo"
+build_tool = "docker"
+
+[commands.run]
+argv = ["mongod"]
+kind = "service"
+ports = [27017]
+volumes = ["data:/data/db"]
+
+[commands.run.mesh]
+name = "mongo"
+scheme = "mongodb"
+tags = ["mongodb", "database"]
+# ANCHOR_END: project
+
+[remote.origin]
+url = "http://127.0.0.1:8000"

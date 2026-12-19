@@ -1,0 +1,28 @@
+---
+title: dxforge
+description: A self-hosted, multi-tenant serverless platform for quantitative research and trading.
+---
+
+dxforge runs your code for you. You push a project, it builds a version, and a worker runs it on a schedule or as a long-lived service, with the project's settings and secrets injected as environment variables. It is multi-tenant: every tenant has its own projects, functions, secrets and data, behind an API key.
+
+It is built to host the pieces of a trading system that talk to each other: a data feed, a strategy, a broker, a dashboard. They find each other through the [dxcore](https://www.github.com/divergex/dxcore) service mesh, so none of them needs to know where the others run.
+
+These pages walk through building that system from nothing:
+
+- [Setting up dxforge](./setting-up.mdx): create a stack, start it, create a tenant and run a worker.
+- [The mesh](./mesh.mdx): how services register and find each other.
+- [Setting up a service](./services.mdx): turn a directory into a running service with the `forge` CLI, starting from the projects in [`examples/`](https://github.com/divergex/dxforge/tree/main/examples).
+- [Connecting to the mesh and loading configuration](./connecting.mdx): settings, secrets, and what a service does to register itself.
+- [Creating a data feed](./data-feed.mdx): a feed that streams live bars, and a strategy that listens to it.
+
+```mermaid
+flowchart LR
+  feed[synthetic feed] -->|registers| mesh[(mesh)]
+  broker[paper broker] -->|registers| mesh
+  strategy[sma-cross strategy] -->|finds| mesh
+  strategy -->|listens| feed
+  strategy -->|orders| broker
+  strategy -->|events| api[dxforge API]
+  broker -->|events| api
+  dashboard[dashboard] -->|reads| api
+```

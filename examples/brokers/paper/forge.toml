@@ -1,0 +1,51 @@
+# dxforge project. Edit by hand or with `forge command ...`.
+schema = 1
+
+[project]
+name = "paper-broker"
+build_tool = "none"
+settings_file = "settings.py"
+verify_settings = true
+
+[commands.run]
+argv = ["python", "broker.py"]
+kind = "service"
+health = "http://127.0.0.1:8770/health"
+
+[remote.origin]
+url = "http://127.0.0.1:8000"
+
+[settings.name]
+type = "str"
+default = "paper-broker"
+description = "Name the broker registers under on the mesh"
+
+[settings.addr]
+type = "str"
+default = "127.0.0.1:8770"
+description = "Address the broker listens on"
+
+[settings.mesh_url]
+type = "str"
+default = "http://127.0.0.1:8080"
+description = "Mesh to register with"
+
+[settings.tags]
+type = "list[str]"
+default = ["broker", "paper"]
+description = "Mesh tags used to discover the broker"
+
+[settings.feed]
+type = "str"
+default = "synthetic"
+description = "Name of the mesh service whose quotes fill market orders"
+
+[settings.records_url]
+type = "str"
+default = "http://127.0.0.1:8000"
+description = "dxforge API that keeps the tenant's event records"
+
+[settings.records_key]
+type = "str"
+secret = true
+description = "Tenant API key used to record the broker's orders and fills"

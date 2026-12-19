@@ -1,0 +1,90 @@
+---
+title: The mesh
+description: How services register and find each other.
+---
+
+The mesh is a small registry of running services. A service registers itself with a name, a URL and some tags. Anything else can then look it up by name or by tag, instead of being configured with an address. It is part of [dxcore](https://www.github.com/divergex/dxcore); dxforge only runs its image.
+
+```mermaid
+sequenceDiagram
+  participant F as feed
+  participant M as mesh
+  participant S as strategy
+  F->>M: register name, url, tags
+  loop every ttl / 3
+    F->>M: heartbeat
+  end
+  S->>M: find "synthetic"
+  M-->>S: url of the feed
+  S->>F: market_history, quote, listen
+```
+
+## Run it
+
+```bash
+forge up --mesh --dir ~/dxforge-stack
+```
+
+This starts Redis and the mesh on `127.0.0.1:8080`. Registrations live in Redis, so they survive a restart of the mesh. Three variables in the stack's `.env` configure it:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DXCORE_MESH_IMAGE` | `ghcr.io/divergex/dxcore-mesh:latest` | The mesh image. |
+| `MESH_PORT` | `8080` | Port published on the loopback. |
+| `MESH_TTL_SECONDS` | `60` | How long a registration lives without a heartbeat. |
+
+You can also run one without the stack: `dxcore mesh start`.
+
+## What a registration holds
+
+| Field | Meaning |
+| --- | --- |
+| `name` | What clients look the service up by, such as `synthetic` or `paper-broker`. |
+| `url` | Where the service listens. |
+| `protocols` | The protocols it speaks (`http`, `ws`). May be empty. |
+| `endpoints` | The endpoints it serves, such as `market_history` and `quote`. |
+| `tags` | Free-form labels such as `feed` or `market-data`, for discovery. |
+
+## The HTTP API
+
+The mesh is itself a dxcore service, so it speaks plain HTTP and JSON:
+
+| Request | Meaning |
+| --- | --- |
+| `POST /services` | Register. The answer carries the `uuid` and, when the mesh expires registrations, `ttl_seconds`. |
+| `POST /services/<uuid>/heartbeat` | Renew. Send a JSON body, `{}` is enough. An unknown `uuid` is an error and the service registers again. |
+| `DELETE /services/<uuid>` | Remove. |
+| `GET /discover` | List everything. `?tag=feed&tag=daily` keeps services that have all the tags; `?protocol=http` filters by protocol. |
+| `GET /services/<uuid>/openapi.json` | The service's OpenAPI document, when it published one. |
+
+```bash
+curl -s 'localhost:8080/discover?tag=feed'
+```
+
+```json
+[{"name": "synthetic", "url": "http://127.0.0.1:8765", "tags": ["feed", "market-data", "synthetic"],
+  "endpoints": {"market_history": {"protocols": ["http"]}, "quote": {"protocols": ["http"]}}}]
+```
+
+## From Python
+
+```python
+import dxcore
+
+mesh = dxcore.MeshClient("http://127.0.0.1:8080")
+
+mesh.discover(["feed"])        # every registration tagged "feed"
+found = mesh.find("synthetic") # the one named "synthetic"; raises and lists the known names otherwise
+print(found.url, found.tags)
+
+feed = dxcore.TradingProxy(found.url)
+```
+
+A service registers itself with the [`ServiceManager`](./connecting.mdx#registering-on-the-mesh), which also sends the heartbeats and removes the entry when it exits.
+
+## Things to know
+
+- **Names are global.** Two services registered as `synthetic` are both listed, and `find` returns the first. Tenants share one mesh, so pick distinctive names.
+- **There is no authentication.** Anyone who can reach the mesh can register, list and remove services. Keep it on the loopback or a private network.
+- **Services the platform registers carry your tenant.** When dxforge runs a [docker service](./services.mdx#docker-services) it cannot register itself, so the platform registers it and adds the tag `tenant:<tenant id>`. Tenants cannot put that tag on their own services.
+- **Registrations expire.** A service that stops heartbeating disappears after `MESH_TTL_SECONDS`. That is how a crashed service leaves the mesh.

@@ -1,0 +1,41 @@
+# dxforge project. Edit by hand or with `forge command ...`.
+schema = 1
+
+[project]
+name = "strategy-dashboard"
+build_tool = "none"
+settings_file = "settings.py"
+verify_settings = true
+
+[commands.run]
+argv = ["streamlit", "run", "dashboard.py", "--server.headless", "true", "--server.address", "127.0.0.1", "--server.port", "8501"]
+kind = "service"
+health = "http://127.0.0.1:8501/_stcore/health"
+
+[remote.origin]
+url = "http://127.0.0.1:8000"
+
+[settings.records_url]
+type = "str"
+default = "http://127.0.0.1:8000"
+description = "dxforge API that keeps the tenant's event records"
+
+[settings.records_key]
+type = "str"
+secret = true
+description = "Tenant API key used to read the records"
+
+[settings.refresh_seconds]
+type = "int"
+default = 5
+description = "Seconds between refreshes of the view"
+
+[settings.mesh_url]
+type = "str"
+default = "http://127.0.0.1:8080"
+description = "Mesh to find the feed on"
+
+[settings.feed]
+type = "str"
+default = "synthetic"
+description = "Name of the mesh service whose bars the P&L is marked against"

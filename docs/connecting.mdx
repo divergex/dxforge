@@ -1,0 +1,112 @@
+---
+title: Connecting to the mesh and loading configuration
+description: How a service reads its settings and secrets, registers itself on the mesh, and finds the others.
+---
+
+A service gets two things from its surroundings: its configuration, and the addresses of the other services. This page covers how both reach your code. The pattern is the same for every project in [`examples/`](https://github.com/divergex/dxforge/tree/main/examples).
+
+## Declare the settings
+
+Settings are declared in the project's `forge.toml`, one table each:
+
+```toml
+{{#include examples/feeds/synthetic/forge.toml:settings}}
+
+{{#include examples/strategies/sma-cross/forge.toml:secret}}
+```
+
+A setting has a `type` (`str`, `int`, `float`, `bool` or `list[str]`), an optional `default`, optional `choices`, a `description`, and `secret = true` for values that must not leak. A setting without a default is required.
+
+## Generate the code that reads them
+
+```bash
+forge settings codegen --check
+```
+
+This writes a `settings.py` next to the manifest and records it as `settings_file` in `forge.toml`. The file has no dependencies beyond the standard library, and your code uses it like this:
+
+```python
+from settings import load
+
+cfg = load()
+print(cfg.addr, cfg.tags)             # typed: a str and a list[str]
+key = cfg.records_key.reveal()        # secrets are masked until revealed
+```
+
+`load()` takes each value from the first of these that is set:
+
+| Source | Example |
+| --- | --- |
+| A flag | `python feed.py --addr 127.0.0.1:9000` |
+| An environment variable named after the setting, in capitals | `ADDR=127.0.0.1:9000` |
+| A file named by `<NAME>_FILE`, for secrets | `RECORDS_KEY_FILE=/run/secrets/key` |
+| The default | `127.0.0.1:8765` |
+
+Lists are comma separated and booleans take `true/false/yes/no/on/off/1/0`. A secret has no flag, so it never shows in the process list. Every problem is reported at once, and `--help` lists the settings. A setting named like a variable the system already uses (`PATH`, `HOME`, `USER`, anything starting with `PYTHON`, `LD_`, `LC_`, `FORGE_` or `CONDA`) is rejected when the manifest is read.
+
+The file records the declarations it was generated from. `python settings.py --check` names every difference from the manifest and exits 1 on any, and `forge push` runs it first, so a stale file stops the push. With `forge settings codegen --check`, the generated `load()` also verifies itself against the manifest each time it runs, when a `forge.toml` sits next to it or in its parent.
+
+## Where the values come from on the platform
+
+Each version's declarations are recorded when it is built. A function keeps its own values for them, in the database, and the worker passes them as environment variables when a run starts, under the names `load()` reads (`ADDR`, `RECORDS_KEY`). A value stored for a setting the running version no longer declares is not passed. The platform's own `FORGE_*` configuration is never passed to a run.
+
+Secret values are kept in OpenBao, at `secret/tenants/<tenant>/functions/<function>/<name>`. The API can write and delete them but cannot read them back, and only the worker reads them, when it starts a run.
+
+```bash
+# what the function's version declares, and the stored values
+curl "localhost:8000/api/v1/functions/$FN/settings" -H "Authorization: Bearer $KEY"
+
+# the same, as another version declares them
+curl "localhost:8000/api/v1/functions/$FN/settings?version_id=$VERSION" -H "Authorization: Bearer $KEY"
+
+# replace the values, set a secret, and remove another with null
+curl -X PUT "localhost:8000/api/v1/functions/$FN/settings" \
+  -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"values": {"addr": "127.0.0.1:9000"}, "secrets": {"records_key": "..."}}'
+```
+
+`values` replaces what was stored, so a setting left out falls back to its default. `secrets` sets a secret by name, removes it with `null`, and leaves the others alone. Both are checked against what the function's version declares.
+
+In the web console this is the **Settings** button on the Functions page. It shows a field for each declared setting, a masked field for each secret, and a **Load from the forge.toml of** menu, set to the current version, whose **Load** button fills the form with the defaults of any version you pick. Saving checks the values against the version the function runs.
+
+## Registering on the mesh
+
+A service that other services should find registers itself. The `ServiceManager` serves one or more services, registers each on the mesh, keeps the registrations alive, and removes them on the way out. This is the whole `main` of the synthetic feed:
+
+```python
+{{#include examples/feeds/synthetic/feed.py:main}}
+```
+
+| Call | What it does |
+| --- | --- |
+| `add(name, service, tags=...)` | Adds a service under a name, with the tags it is discovered by. |
+| `bind(name, addr)` | Chooses where it listens. `127.0.0.1:0` picks a free port. |
+| `start()` | Starts serving. Every service answers `/health`, which is what the project's `health` URL points at. |
+| `register_to_mesh(url, retry_for=60)` | Registers every service, retrying for up to a minute while the mesh comes up. The manager then sends heartbeats at a third of the mesh's expiry, and registers again if the mesh forgot it. |
+| `wait()` | Blocks until SIGTERM or SIGINT, which is how the platform stops a service. Leaving the `with` block removes the registrations. |
+
+Take every address, name and tag from settings, never from constants, so the same code runs under another name or port.
+
+## Finding other services
+
+A client asks the mesh for a service by name and gets a proxy to it. This is the start of the strategy:
+
+```python
+{{#include examples/strategies/sma-cross/strategy.py:find}}
+```
+
+`cfg.feed` and `cfg.broker` are settings (`synthetic` and `paper-broker` by default), so pointing the strategy at another feed means changing a value, not the code. `find` raises and lists the names the mesh does know when the service is not there. See [The mesh](./mesh.mdx) for discovering by tag.
+
+## Event records
+
+Strategies and brokers can keep a history of what they did in the dxforge API, one time-series collection per tenant, and a dashboard can read it back. The API stores the events in the tenant's own MongoDB, which it finds on the mesh by the tags `mongodb` and `tenant:<tenant id>`: run the `inbuilt/mongo` project with the `docker` executor, as described in [docker services](./services.mdx#docker-services). A tenant without one gets a 503 that says so.
+
+```bash
+curl -X POST localhost:8000/api/v1/records/events -H "Authorization: Bearer $KEY" \
+  -H 'content-type: application/json' \
+  -d '[{"role": "strategy", "source": "sma-cross", "kind": "order_sent", "strategy": "sma-cross", "ref": "paper/1", "data": {"side": "Buy"}}]'
+curl "localhost:8000/api/v1/records/events?strategy=sma-cross&kind=order_sent" -H "Authorization: Bearer $KEY"
+curl "localhost:8000/api/v1/records/strategies" -H "Authorization: Bearer $KEY"
+```
+
+An event has a `role` (`strategy` or `broker`), the `source` that wrote it, a `kind` such as `order_sent` or `fill`, an optional `strategy`, an optional `ref` that ties a strategy's event to the broker's (`<broker>/<order id>`), a `ts` (the server's time when left out), and a `data` object of at most 64 KiB. `GET /records/events` filters by `strategy`, `source`, `role`, `kind`, `ref` (repeatable) and `since`, and returns the newest `limit` events, oldest first. The example projects authenticate with a secret setting, `records_key`, holding the tenant's API key.

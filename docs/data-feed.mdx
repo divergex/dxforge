@@ -1,0 +1,118 @@
+---
+title: Creating a data feed
+description: Serve bars and quotes over the mesh, stream them live, and listen to them from a strategy.
+---
+
+A data feed is a service that answers questions about prices. This page builds one: first a feed that serves history and quotes, then a live stream with a Brownian walk whose drift changes over time, then a strategy that listens to it. The finished feed is [`examples/feeds/synthetic`](https://github.com/divergex/dxforge/tree/main/examples/feeds/synthetic) in the dxforge repository, and the code on this page is taken from it.
+
+## A feed is a `TradingInterface`
+
+dxcore describes what a market data source can do as an interface. In Python you subclass `dxcore.TradingInterface` and implement the methods you support:
+
+| Method | Returns |
+| --- | --- |
+| `market_history(instrument, bar_size, duration)` | A `polars.DataFrame` of bars. |
+| `quote(instrument, levels)` | The best bid and ask for up to `levels` levels, or `None` when it cannot supply that many. |
+| `step()` | The next bar of a live stream, as `(day, DataFrame)`, or `None` when the stream ends. |
+| `now()` | The day of the latest bar. |
+
+A feed implements only what it can answer. The same class has `submit_order`, `orders` and `executions` for a broker. `dxcore.TradingService` serves exactly the methods your subclass overrides.
+
+Bars are daily, with these columns, which is the shape the executors and views expect:
+
+```python
+{{#include examples/feeds/synthetic/feed.py:schema}}
+```
+
+## History and quotes
+
+The simplest feed serves history and quotes and nothing else:
+
+```python
+{{#include examples/feeds/synthetic/feed.py:history}}
+```
+
+The spans a client sends arrive as `timedelta`s. The quote's `timestamp` is the feed's own clock: here the market time of the latest bar, so quotes and history share one time axis.
+
+Serve it, and register it on the mesh, as in [Connecting to the mesh](./connecting.mdx#registering-on-the-mesh). Then any client can read it:
+
+```python
+feed = dxcore.TradingProxy(dxcore.MeshClient("http://127.0.0.1:8080").find("synthetic").url)
+instrument = dxcore.Instrument(0, "AAPL", "STK", "SMART", "USD")
+
+bars = feed.market_history(instrument, timedelta(days=1), timedelta(days=30))
+print(feed.quote(instrument, 1))
+```
+
+## A price model
+
+Real feeds get prices from a market. A made-up one needs a process that looks like a market without being one. The synthetic feed uses a geometric Brownian motion, with a drift that is itself a random walk pulled back towards zero. A constant drift would give a plain trend. A drift that wanders gives a series that trends up for a while, then down, which is what a moving average strategy needs to have something to do.
+
+For each bar:
+
+```text
+drift = drift - 0.05 * drift + drift_volatility * z1
+close = open * exp(drift - volatility^2 / 2 + volatility * z2)
+```
+
+where `z1` and `z2` are independent standard normals. The 0.05 pulls the drift back towards zero, and the `- volatility^2 / 2` term keeps the expected price from rising on its own.
+
+```python
+{{#include examples/feeds/synthetic/feed.py:walk}}
+```
+
+The settings `volatility` (0.01, the standard deviation of a bar's log return) and `drift_volatility` (0.002) shape it. The history of each symbol comes from a walk seeded by the symbol's name, so it is the same on every run. That makes a feed you can test against.
+
+## Streaming live bars
+
+History answers "what happened". A strategy that trades live needs "what happens next", and polling `market_history` for it would mean asking again and again. The `step` method serves the stream instead: each call returns the next bar, and blocks until there is one.
+
+```python
+{{#include examples/feeds/synthetic/feed.py:stream}}
+```
+
+A background thread appends one bar every `tick_seconds`, so the feed lives whether or not anyone listens, and `quote` and `market_history` include the new bars. `step` hands them out in order from a cursor that starts after the history. A client that connects late gets the bars it missed at once, and then follows live.
+
+What a step returns is a day, as a number of days since 1970-01-01, and a frame with that day's bar. In this synthetic feed each tick is the next trading day, so `tick_seconds` is real seconds per simulated day. The live part of the walk continues from the history's last price and drift, with an RNG that is not seeded, so every run of the feed writes a different future.
+
+Three things to know about `step`:
+
+- **It has one cursor.** Two listeners split the bars between them. Use one stream per feed, or give each listener its own feed.
+- **It blocks the server.** dxcore's HTTP server handles one request at a time, so a waiting `step` delays other calls by up to a tick. That is why the wait is bounded: after three ticks without a bar it returns `None` and the stream ends, instead of holding the server, and the project's health check, hostage.
+- **Return `None` to end.** A feed that is over, such as a replayed file, returns `None` and the listener's loop finishes.
+
+## Listening from a strategy
+
+The client side of `step` is `listen()`. A `TradingProxy` returns an iterator of `(day, DataFrame)` that calls `step` on the feed for each item, and ends when the feed does. That is the same stream type the `AsyncExecutor` consumes, so a strategy is a loop over the orders it produces:
+
+```python
+{{#include examples/strategies/sma-cross/strategy.py:sma}}
+
+{{#include examples/strategies/sma-cross/strategy.py:listen}}
+```
+
+`on_step` receives each new bar and the history so far, and answers with a *target position*, not an order: `Signal(shares=10)` means "hold 10 shares". The engine turns the change in target into a market order, and the loop sends it to the broker. The strategy needs `slow` bars before its first signal, so it waits `slow` ticks unless the feed has been running already, in which case the backlog arrives at once.
+
+Because the strategy uses only the stream, it has no `market_history` call: it works with any feed that implements `step`.
+
+## Run the pieces
+
+```bash
+# from examples/, once per project
+cd feeds/synthetic       && forge push --deploy
+cd ../../brokers/paper   && forge push --deploy
+cd ../strategies/sma-cross && forge push --deploy
+```
+
+Schedule the feed and the broker as described in [Setting up a service](./services.mdx#run-it), give the strategy its `records_key` secret if you want it to keep records, and schedule it last, once the feed is on the mesh. The strategy is a service too: it runs until you stop it.
+
+## Test the feed
+
+A feed is plain Python, so it tests without the platform. The synthetic feed's tests check that history is reproducible, that the stream continues from the history's last close on trading days, that two runs diverge, that the drift really changes, and that quotes carry the market time of the latest bar:
+
+```bash
+cd examples/feeds/synthetic
+python -m pytest test_feed.py
+```
+
+Setting `tick_seconds` very small makes a stream test run in milliseconds.

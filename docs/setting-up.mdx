@@ -1,0 +1,104 @@
+---
+title: Setting up dxforge
+description: Create a stack, start it, create a tenant and run a worker.
+---
+
+dxforge is a Python package with a CLI called `forge`. A *stack* is a directory the CLI renders for you: a `docker-compose.yml` for the infrastructure, bootstrap scripts, and generated root secrets. The API and the worker run from the package, outside the compose stack.
+
+## What runs where
+
+| Part | Runs as | Purpose |
+| --- | --- | --- |
+| Postgres | container | Tenants, projects, versions, functions, schedules and executions, with row level security per tenant. |
+| MinIO | container | Encrypted code artifacts. |
+| OpenBao | container | Keys that encrypt the artifacts, and the secrets of your functions. |
+| Registry | container | Images for projects that build with Docker. |
+| Mesh and Redis | containers, optional | The [service mesh](./mesh.mdx). |
+| API | `forge run api` | The REST API the CLI and the UI talk to. |
+| Worker | `forge worker start` | Fires schedules and supervises the executions. |
+
+## Create and start the stack
+
+You need Python 3.10 or newer and Docker. The example services also need the dxcore bindings, which want Python 3.12 or newer.
+
+```bash
+pip install dxforge
+
+forge create ~/dxforge-stack          # docker-compose.yml, bootstrap/, .env.example, secrets/
+forge up --mesh --dir ~/dxforge-stack # Postgres, MinIO, OpenBao, the registry, and the mesh
+forge bootstrap --dir ~/dxforge-stack # credentials, service accounts and migrations
+```
+
+Commands find the stack from `--dir`, then `$FORGE_STACK_DIR`, then the working directory. To save typing, export it:
+
+```bash
+export FORGE_STACK_DIR=~/dxforge-stack
+```
+
+`forge bootstrap` initializes OpenBao, issues the scoped tokens the API and the worker use, and applies the database migrations. Root secrets are generated once into `secrets/` inside the stack. Keep that directory private. `forge down --volumes` erases all stack data and credentials.
+
+OpenBao starts sealed. After its container restarts, run `forge bootstrap` again so it is unsealed with the stored keys. While it is sealed, builds and anything that reads secrets fail.
+
+### Settings for the API and the worker
+
+The API and the worker read `FORGE_*` variables, or a `.env` file in the directory they start from. `forge create` writes `.env.example` next to `docker-compose.yml`; copy it to `.env` and fill it in. The tokens and passwords are also read from `secrets/` when the variables are not set.
+
+| Variable | Meaning |
+| --- | --- |
+| `FORGE_DATABASE_URL` | Connection string of the application role. |
+| `FORGE_MESH_URL` | Where the platform registers the [docker services](./services.mdx#docker-services) it runs, for example `http://127.0.0.1:8080`. |
+| `FORGE_BAO_INGEST_TOKEN`, `FORGE_BAO_EXEC_TOKEN` | Tokens of the API and of the worker. |
+
+## Run the API and a worker
+
+Both run in the foreground, so use two terminals, or a process supervisor.
+
+```bash
+forge run api --dir ~/dxforge-stack
+forge worker start --interval 2 --dir ~/dxforge-stack
+```
+
+The API listens on `http://127.0.0.1:8000`, with interactive docs at `/docs`. Run only one worker: there is no leader election, so two would fire every schedule twice.
+
+## Create a tenant
+
+A tenant is registered over the API. The answer contains the tenant's API key, which is shown once and stored only as a hash.
+
+```bash
+curl -X POST localhost:8000/api/v1/tenants \
+  -H 'content-type: application/json' -d '{"name": "dev"}'
+```
+
+```json
+{"id": "596c57af-8cdb-4e0f-bc9e-91c0348d9543", "name": "dev", "api_key": "njVao8_..."}
+```
+
+Every other call sends the key as `Authorization: Bearer <api_key>`. The CLI stores it for you with `forge login`, or reads it from `FORGE_REMOTE_KEY`.
+
+## The web console
+
+dxforge has a small web console: projects and versions, functions, schedules, executions with their logs, the mesh, and a settings editor for each function. It is an optional package, `dxforge-web`, that the API serves when it is installed:
+
+```bash
+pip install "dxforge[web]"
+forge run api --dir ~/dxforge-stack      # the console is at http://127.0.0.1:8000/
+```
+
+Log in with the tenant's API key. The Mesh page lists the services through the API, so it needs `FORGE_MESH_URL` to be set. `FORGE_SERVE_WEB=false` turns the console off while keeping the package installed.
+
+To work on the console itself, run its dev server from the repository, which proxies `/api` to a running API:
+
+```bash
+cd web
+npm install
+npm run dev        # http://127.0.0.1:5173
+```
+
+## Check that it works
+
+```bash
+curl -s localhost:8000/api/v1/functions -H "Authorization: Bearer $KEY"      # [] on a new tenant
+curl -s localhost:8080/discover                                              # [] until a service registers
+```
+
+Next, learn what the [mesh](./mesh.mdx) is for.

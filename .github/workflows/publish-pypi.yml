@@ -18,10 +18,38 @@ jobs:
         with:
           python-version: '3.x'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # PyPI refuses re-uploads, so every release must build a new version. Derive it from the
+      # release tag (e.g. "v0.1.1" -> 0.1.1) for dxforge and dxforge-web alike, and make the
+      # web extra ask for exactly that version.
+      - name: Set version from release tag
+        run: |
+          version="${{ github.event.release.tag_name }}"
+          version="${version#v}"
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' || {
+            echo "release tag '${{ github.event.release.tag_name }}' is not a semantic version" >&2
+            exit 1
+          }
+          sed -i "s/^version = .*/version = \"$version\"/" pyproject.toml web/pyproject.toml
+          sed -i "s/\"dxforge-web[^\"]*\"/\"dxforge-web==$version\"/" pyproject.toml
+          grep -n '^version\|dxforge-web' pyproject.toml web/pyproject.toml
+
+      - name: Build the web console
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
       - name: Build release distributions
         run: |
           python -m pip install build
           python -m build
+          python -m build --wheel --outdir dist web
 
       - name: Upload distributions
         if: ${{ !env.ACT }}

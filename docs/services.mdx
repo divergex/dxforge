@@ -1,0 +1,122 @@
+---
+title: Setting up a service
+description: Turn a directory into a running service with the forge CLI.
+---
+
+A *project* is a directory with a `forge.toml`. Pushing it builds a *version*, deploying it creates one *function* per command, and running a function starts an *execution*. This page takes a project from an empty directory to a running service.
+
+## The examples
+
+You rarely start from nothing. The dxforge repository has two directories of projects ready to push, [`examples/`](https://github.com/divergex/dxforge/tree/main/examples) and [`inbuilt/`](https://github.com/divergex/dxforge/tree/main/inbuilt):
+
+| Directory | What it holds |
+| --- | --- |
+| `examples/feeds/synthetic` | A data feed that streams made-up bars. The [data feed guide](./data-feed.mdx) is built on it. |
+| `examples/feeds/yfinance-historical` | A feed of real daily history. |
+| `examples/brokers/paper` | A broker that fills orders at the feed's quote. |
+| `examples/strategies/sma-cross` | A moving average crossover that listens to a feed and sends orders to a broker. |
+| `examples/metrics/strategy-dashboard` | A Streamlit dashboard of what a strategy did. |
+| `inbuilt/mongo` | A MongoDB for your tenant, as a [docker service](#docker-services). |
+
+The examples are there to read and copy from, not to install. Each directory is self-contained, with its own `forge.toml`, requirements and README, so you can push one as it is, or take its pieces into a project of your own:
+
+```bash
+cd examples/feeds/synthetic
+forge push --deploy
+```
+
+## From an empty directory
+
+```bash
+mkdir my-feed && cd my-feed
+forge init --name my-feed --command "python feed.py" --kind service \
+  --health http://127.0.0.1:8765/health
+```
+
+This writes a `forge.toml`:
+
+```toml
+schema = 1
+
+[project]
+name = "my-feed"
+build_tool = "none"
+
+[commands.run]
+argv = ["python", "feed.py"]
+kind = "service"
+health = "http://127.0.0.1:8765/health"
+```
+
+A project can have several commands, each one a function. Edit the file by hand, or use `forge command add`, `set`, `rm` and `list`; a rejected edit leaves the file untouched.
+
+| Command field | Meaning |
+| --- | --- |
+| `argv` | The program and its arguments. |
+| `kind` | `service` runs until stopped. `job` finishes by itself and is killed after the platform's default timeout. |
+| `health` | A loopback URL the worker polls. No answer for `alive_timeout_seconds` (default 30) kills the run. |
+| `hard_timeout_seconds` | Kill after this long no matter what. |
+
+Packages the project needs go in a `requirements.txt`. Settings come next, in [Connecting to the mesh and loading configuration](./connecting.mdx).
+
+## Push and deploy
+
+```bash
+forge remote add origin http://127.0.0.1:8000
+forge login                 # asks for the tenant API key; FORGE_REMOTE_KEY works too
+forge push --deploy         # package, upload, build a version, then create or update the functions
+forge log                   # the versions of this project on the remote
+```
+
+`forge push` packages the files git tracks, or the whole directory when it is not a repository, minus anything in `.forgeignore`. Each push builds a new version, and `forge deploy` points the functions at it. Functions are named `<project>/<command>`, here `my-feed/run`.
+
+> **Note.** `.env` files are not excluded automatically. Put them in `.forgeignore`, and keep secrets in the function's settings instead.
+
+## Run it
+
+Pushing does not run anything. A *schedule* does. A schedule with no rule runs once, at once:
+
+```bash
+curl -s localhost:8000/api/v1/functions -H "Authorization: Bearer $KEY"      # find the function's id
+
+curl -X POST localhost:8000/api/v1/schedules \
+  -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"function_id": "<id>", "rule": null, "enabled": true, "executor_backend": "host"}'
+```
+
+The worker starts a supervisor for the execution, which runs the command on the host with its settings in the environment and records the result. The same actions are on the Functions, Schedules and Executions pages of the web console.
+
+```bash
+curl -s localhost:8000/api/v1/executions -H "Authorization: Bearer $KEY"             # status of each run
+curl -s localhost:8000/api/v1/executions/<id>/logs -H "Authorization: Bearer $KEY"   # stdout and stderr
+curl -X POST localhost:8000/api/v1/executions/<id>/stop -H "Authorization: Bearer $KEY"
+```
+
+A schedule can also carry a rule to run repeatedly. Host executions run on the dxforge host with its network, so a service listening on `127.0.0.1` is reachable by the other services there.
+
+## Docker services
+
+Some services are not Python scripts: a database, for example. A project built with `build_tool = "docker"` has a `Dockerfile`, and its version is the image itself. A function then chooses what the image runs, and asks for what the container needs.
+
+`inbuilt/mongo` in the dxforge repository is the whole project:
+
+```dockerfile
+{{#include inbuilt/mongo/Dockerfile}}
+```
+
+```toml
+{{#include inbuilt/mongo/forge.toml:project}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `argv` | The container command. The image's `ENTRYPOINT` is kept and `argv` is passed to it. |
+| `ports` | Container ports, each published on a free port of the host's `127.0.0.1`. |
+| `volumes` | `name:/path` volumes that belong to the function and survive between runs. |
+| `mesh` | How the platform lists the service on the mesh. It points at the first port. |
+
+Schedule it with `"executor_backend": "docker"`. The worker runs the container with all capabilities dropped, a read-only root filesystem and `no-new-privileges`, as the image's user (or `1000` if the image names none). Ports and volumes are refused on the `host` executor.
+
+Because mongod cannot register itself, the platform does it for it: `<scheme>://127.0.0.1:<published port>`, tagged with yours and `tenant:<tenant id>`, renewed while the container runs and removed when it stops. This needs `FORGE_MESH_URL` in the worker's settings. The same lookup is how the API finds your MongoDB for the [event records](./connecting.mdx#event-records).
+
+> **Warning.** The MongoDB in `inbuilt/mongo` runs without authentication, and its published port is reachable by every process on the host. Treat it as development infrastructure until runs are isolated from each other.

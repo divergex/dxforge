@@ -1,0 +1,73 @@
+# dxforge project. Edit by hand or with `forge command ...`.
+schema = 1
+
+[project]
+name = "synthetic-feed"
+build_tool = "none"
+settings_file = "settings.py"
+verify_settings = true
+
+[commands.run]
+argv = ["python", "feed.py"]
+kind = "service"
+health = "http://127.0.0.1:8765/health"
+
+[remote.origin]
+url = "http://127.0.0.1:8000"
+
+# ANCHOR: settings
+[settings.name]
+type = "str"
+default = "synthetic"
+description = "Name the feed registers under on the mesh"
+
+[settings.addr]
+type = "str"
+default = "127.0.0.1:8765"
+description = "Address the feed listens on"
+
+[settings.mesh_url]
+type = "str"
+default = "http://127.0.0.1:8080"
+description = "Mesh to register with"
+
+[settings.tags]
+type = "list[str]"
+default = ["feed", "market-data", "daily", "synthetic"]
+description = "Mesh tags used to discover the feed"
+# ANCHOR_END: settings
+
+[settings.days]
+type = "int"
+default = 756
+description = "Trading days of history generated per symbol"
+
+[settings.spread]
+type = "float"
+default = 0.0005
+description = "Distance of each book level from the last close, as a fraction"
+
+[settings.quote_levels]
+type = "int"
+default = 5
+description = "Deepest book level quote can return"
+
+[settings.symbol]
+type = "str"
+default = "AAPL"
+description = "Instrument the feed streams live; other symbols only have a fixed history"
+
+[settings.tick_seconds]
+type = "float"
+default = 1.0
+description = "Seconds between new bars; each one is the next trading day"
+
+[settings.volatility]
+type = "float"
+default = 0.01
+description = "Standard deviation of a bar's log return"
+
+[settings.drift_volatility]
+type = "float"
+default = 0.002
+description = "Standard deviation of the drift's change per bar; the drift wanders around zero"
