@@ -26,4 +26,11 @@ def validate_zip(path: Path) -> None:
 def extract_zip(path: Path, dest: Path) -> None:
     validate_zip(path)
     with zipfile.ZipFile(path) as archive:
-        archive.extractall(dest)
+        for info in archive.infolist():
+            target = Path(archive.extract(info, dest))
+            # ZipFile.extract ignores the stored mode, so a prebuilt binary would
+            # arrive without its execute bit. setuid/setgid and group/other write
+            # bits are never restored.
+            mode = (info.external_attr >> 16) & 0o755
+            if mode and not info.is_dir():
+                target.chmod(mode | 0o600)
