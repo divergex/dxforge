@@ -16,3 +16,4 @@ dist/
 /.stack/
 
 uv.lock.envrc
+.envrc
