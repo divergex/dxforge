@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from dxforge.stack import (
     IMAGE_PLACEHOLDER,
@@ -61,7 +62,7 @@ def test_init_refuses_to_clobber_then_force_keeps_secrets(tmp_path: Path) -> Non
 
 
 def test_require_stack_reports_missing_compose(tmp_path: Path) -> None:
-    with pytest.raises(StackError, match="forge init"):
+    with pytest.raises(StackError, match="forge create"):
         require_stack(tmp_path)
 
 
@@ -108,3 +109,60 @@ def test_run_api_seeds_credentials_before_the_engine_is_built(
 
     assert engine.url.password == read_secret(tmp_path, "postgres_app_password.txt")
     assert engine.url.username == read_secret(tmp_path, "postgres_app_user.txt")
+
+
+def _compose_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    from dxforge.cli import main as cli
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(cli, "run_compose", lambda _root, args, **_kw: calls.append(list(args)))
+    return calls
+
+
+def test_mesh_services_only_run_with_the_mesh_profile(tmp_path: Path) -> None:
+    _ = init_stack(tmp_path)
+    stack = yaml.safe_load((tmp_path / "docker-compose.yml").read_text())
+
+    for name in ("redis", "mesh"):
+        assert stack["services"][name]["profiles"] == ["mesh"]
+    assert "redis-data" in stack["volumes"]
+    # Redis is reachable from the mesh only, never published on the host.
+    assert "ports" not in stack["services"]["redis"]
+    assert stack["services"]["mesh"]["depends_on"]["redis"]["condition"] == "service_healthy"
+    # Everything else must start without the profile.
+    assert all(
+        "profiles" not in service
+        for name, service in stack["services"].items()
+        if name not in ("redis", "mesh")
+    )
+
+
+def test_up_starts_the_mesh_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dxforge.cli import main as cli
+
+    _ = init_stack(tmp_path)
+    calls = _compose_calls(monkeypatch)
+
+    cli.up(directory=tmp_path, mesh=False)
+    started = next(args for args in calls if "up" in args)
+    assert "mesh" not in started[started.index("up") :]
+    assert "redis" not in started
+
+    calls.clear()
+    cli.up(directory=tmp_path, mesh=True)
+    started = next(args for args in calls if "up" in args)
+    assert started[:2] == ["--profile", "mesh"]
+    assert {"postgres", "redis", "mesh"} <= set(started)
+
+
+def test_down_also_stops_the_mesh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dxforge.cli import main as cli
+
+    _ = init_stack(tmp_path)
+    calls = _compose_calls(monkeypatch)
+
+    cli.down(directory=tmp_path, volumes=True)
+
+    assert calls == [["--profile", "mesh", "down", "-v"]]

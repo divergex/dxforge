@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     bao_exec_token: str = ""
     transit_key: str = "tenant-code"
     credentials_transit_key: str = "git-credentials"
+    # KV v2 engine holding function secrets under tenants/<tenant>/functions/<function>/<name>.
+    bao_kv_mount: str = "secret"
 
     upload_dir: str = "./var/uploads"
     max_upload_bytes: int = 100 * 1024 * 1024
@@ -44,6 +46,8 @@ class Settings(BaseSettings):
     supervisor_stale_seconds: float = 60.0
     health_check_interval_seconds: float = 5.0
     stop_grace_seconds: float = 10.0
+    mesh_url: str = ""
+    serve_web: bool = True
 
     # Global salt mixed into tenant API-key hashes (see auth/api_keys.py).
     api_key_pepper: str = ""

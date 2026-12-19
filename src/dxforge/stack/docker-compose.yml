@@ -22,7 +22,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-forge}
       POSTGRES_DB: ${POSTGRES_DB:-forge}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run forge init first}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run forge create first}
     ports:
       - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
     volumes:
@@ -38,8 +38,8 @@ services:
   minio:
     image: cgr.dev/chainguard/minio@sha256:25bc63a89475bc494bfbce9bbeddb0421aece3f3968d77c809db5104d07b4545
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run forge init first}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run forge init first}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run forge create first}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run forge create first}
     command: server /data --console-address ":9001"
     ports:
       - '127.0.0.1:${MINIO_API_PORT:-9000}:9000'
@@ -59,8 +59,8 @@ services:
     environment:
       APP_UID: ${APP_UID:-1000}
       APP_GID: ${APP_GID:-1000}
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run forge init first}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run forge init first}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run forge create first}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run forge create first}
     volumes:
       - ./bootstrap/minio:/scripts:ro,z
       - ./secrets:/secrets:z
@@ -150,8 +150,8 @@ services:
     environment:
       FORGE_STACK_DIR: /stack
       POSTGRES_APP_USER: ${POSTGRES_APP_USER:-forge_app}
-      FORGE_MIGRATE_URL: postgresql+psycopg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:?run forge init first}@postgres:5432/${POSTGRES_DB:-forge}
-      FORGE_DATABASE_URL: postgresql+psycopg://${POSTGRES_APP_USER:-forge_app}:${POSTGRES_APP_PASSWORD:?run forge init first}@postgres:5432/${POSTGRES_DB:-forge}
+      FORGE_MIGRATE_URL: postgresql+psycopg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:?run forge create first}@postgres:5432/${POSTGRES_DB:-forge}
+      FORGE_DATABASE_URL: postgresql+psycopg://${POSTGRES_APP_USER:-forge_app}:${POSTGRES_APP_PASSWORD:?run forge create first}@postgres:5432/${POSTGRES_DB:-forge}
     volumes:
       - ./:/stack:ro,z
     networks:
@@ -167,7 +167,7 @@ services:
         condition: service_completed_successfully
     environment:
       FORGE_STACK_DIR: /stack
-      FORGE_MIGRATE_URL: postgresql+psycopg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:?run forge init first}@postgres:5432/${POSTGRES_DB:-forge}
+      FORGE_MIGRATE_URL: postgresql+psycopg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:?run forge create first}@postgres:5432/${POSTGRES_DB:-forge}
     volumes:
       - ./:/stack:ro,z
     networks:

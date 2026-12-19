@@ -45,6 +45,7 @@ echo "[openbao-bootstrap] Ensuring transit engine and keys..."
 bao secrets enable transit 2>/dev/null || true
 bao write -f transit/keys/tenant-code 2>/dev/null || true
 bao read transit/keys/git-credentials >/dev/null 2>&1 || bao write -f transit/keys/git-credentials
+bao secrets enable -path=secret kv-v2 2>/dev/null || true
 
 echo "[openbao-bootstrap] Writing policies..."
 cat <<'EOF' | bao policy write app-server-policy -
@@ -59,12 +60,23 @@ path "transit/datakey/plaintext/git-credentials" {
 path "transit/decrypt/git-credentials" {
   capabilities = ["update"]
 }
+# Sets and removes function secrets (write-only: it cannot read them back).
+path "secret/data/tenants/*" {
+  capabilities = ["create", "update"]
+}
+path "secret/metadata/tenants/*" {
+  capabilities = ["delete"]
+}
 EOF
 
 cat <<'EOF' | bao policy write worker-policy -
 # Can unwrap artifact DEKs at execution time, but not mint keys.
 path "transit/decrypt/tenant-code" {
   capabilities = ["update"]
+}
+# Reads function secrets when a run starts; the API never reads them.
+path "secret/data/tenants/*" {
+  capabilities = ["read"]
 }
 EOF
 

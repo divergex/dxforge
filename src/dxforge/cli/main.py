@@ -8,6 +8,7 @@ import typer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from dxforge.cli import repo
 from dxforge.stack import (
     StackError,
     compose_logs,
@@ -32,6 +33,8 @@ DirOption = Annotated[
 ]
 
 INFRA_SERVICES = ("postgres", "minio", "openbao", "registry")
+MESH_SERVICES = ("redis", "mesh")
+OPTIONAL_PROFILES = ("--profile", "mesh")
 
 
 def _root(directory: Path | None) -> Path:
@@ -78,7 +81,7 @@ def _step(message: str) -> None:
 
 
 @app.command()
-def init(
+def create(
     dest: Annotated[Path, typer.Argument(help="Directory to render the stack into.")] = Path(
         "."
     ),
@@ -106,24 +109,32 @@ def init(
 
 
 @app.command()
-def up(directory: DirOption = None) -> None:
+def up(
+    directory: DirOption = None,
+    mesh: Annotated[
+        bool,
+        typer.Option("--mesh", help="Also start the dxcore service mesh (with redis)."),
+    ] = False,
+) -> None:
     """Start Postgres, MinIO, OpenBao and the registry."""
     root = _stack_root(directory)
+    services = (*INFRA_SERVICES, *(MESH_SERVICES if mesh else ()))
     _step("starting infrastructure (first image pull may take a while)")
-    _ = run_compose(root, ["up", "-d", *INFRA_SERVICES])
-    _ = run_compose(root, ["ps"])
+    _ = run_compose(root, [*OPTIONAL_PROFILES, "up", "-d", *services])
+    _ = run_compose(root, [*OPTIONAL_PROFILES, "ps"])
 
 
 @app.command()
 def down(
     directory: DirOption = None,
     volumes: Annotated[
-        bool, typer.Option("--volumes", help="Also delete data and credential volumes.")
+        bool,
+        typer.Option("--volumes", help="Also delete data and credential volumes."),
     ] = False,
 ) -> None:
-    """Stop the stack; --volumes erases Postgres, MinIO, OpenBao and registry data."""
+    """Stop the stack, mesh included; --volumes erases Postgres, MinIO, OpenBao, registry and mesh data."""
     root = _stack_root(directory)
-    args = ["down"]
+    args = [*OPTIONAL_PROFILES, "down"]
     if volumes:
         args.append("-v")
     _ = run_compose(root, args)
@@ -334,6 +345,7 @@ def _print_schedules() -> None:
 app.add_typer(run_app, name="run")
 app.add_typer(worker_app, name="worker")
 app.add_typer(db_app, name="db")
+repo.register(app)
 
 
 if __name__ == "__main__":

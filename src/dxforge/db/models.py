@@ -91,6 +91,13 @@ class Function(Base):
     )
     # None = never killed on elapsed time.
     hard_timeout_seconds: Mapped[int | None] = mapped_column(Integer)
+    # Values for the settings the version's forge.toml declares, injected as environment
+    # variables when a run starts; secret values live in OpenBao, only their names are kept here.
+    settings: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False, default=dict)
+    secret_names: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    ports: Mapped[list[int]] = mapped_column(JSON, nullable=False, default=list)
+    volumes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    mesh: Mapped[dict[str, object] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -126,6 +133,8 @@ class Version(Base):
     git_credential_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("git_credentials.id", ondelete="SET NULL")
     )
+    # What the project's forge.toml declared when this version was built (see build/pipeline.py).
+    manifest: Mapped[dict[str, object] | None] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

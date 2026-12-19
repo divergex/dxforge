@@ -1,11 +1,15 @@
 import shutil
 import uuid
 from pathlib import Path
+from typing import cast
 
+import tomlkit
 from sqlalchemy import select
+from tomlkit.exceptions import TOMLKitError
 
 from dxforge.build.sources.base import SourceAdapter
 from dxforge.build.tools import TOOLS
+from dxforge.client.settings_runtime import SettingsError, normalize
 from dxforge.config import settings
 from dxforge.crypto.envelope import encrypt_bytes
 from dxforge.crypto.kms_client import build_ingest_client, key_version_from_wrapped
@@ -16,6 +20,24 @@ from dxforge.storage.object_store import build_ingest_store, build_key
 
 class BuildError(ValueError):
     pass
+
+
+def read_manifest(source_dir: Path) -> dict[str, object] | None:
+    path = source_dir / "forge.toml"
+    if not path.is_file():
+        return None
+    try:
+        document = tomlkit.parse(path.read_text()).unwrap()
+    except TOMLKitError as error:
+        raise BuildError(f"forge.toml is not valid TOML: {error}") from error
+    table = document.get("settings", {})
+    if not isinstance(table, dict):
+        raise BuildError("forge.toml: settings must be a table")
+    try:
+        schema = normalize(cast("dict[str, object]", table))
+    except SettingsError as error:
+        raise BuildError(f"forge.toml: {error}") from error
+    return {"settings": schema}
 
 
 def run_build(
@@ -32,6 +54,7 @@ def run_build(
     dek = None
     try:
         source_dir = source.fetch()
+        manifest = read_manifest(source_dir)
         tool_name = build_tool or "none"
         try:
             tool = TOOLS[tool_name]
@@ -72,6 +95,7 @@ def run_build(
                 source_type=source.source_type,
                 git_repo_url=getattr(source, "repo_url", None),
                 git_credential_id=getattr(source, "credential_id", None),
+                manifest=manifest,
             )
             session.add(version)
             session.commit()

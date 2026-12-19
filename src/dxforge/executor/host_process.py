@@ -7,12 +7,14 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
 import httpx
+
+from dxforge.executor.environment import child_environment
 
 NOBODY_UID = 65534
 NOBODY_GID = 65534
@@ -39,12 +41,17 @@ def sandbox_preexec() -> None:
 
 
 def spawn(
-    command: list[str], cwd: Path, stdout: IO[bytes], stderr: IO[bytes]
+    command: list[str],
+    cwd: Path,
+    stdout: IO[bytes],
+    stderr: IO[bytes],
+    env: Mapping[str, str] | None = None,
 ) -> "subprocess.Popen[bytes]":
     """Own session + process group so the whole tree can be signalled."""
     return subprocess.Popen(
         command,
         cwd=cwd,
+        env=child_environment(env),
         stdin=subprocess.DEVNULL,
         stdout=stdout,
         stderr=stderr,

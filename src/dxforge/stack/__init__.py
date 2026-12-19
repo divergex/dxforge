@@ -45,7 +45,7 @@ def require_stack(root: Path) -> Path:
     if not (root / COMPOSE_FILE).is_file():
         raise StackError(
             f"{root} is not a dxforge stack directory (no {COMPOSE_FILE}); "
-            f"run 'forge init {root}' first"
+            f"run 'forge create {root}' first"
         )
     return root
 

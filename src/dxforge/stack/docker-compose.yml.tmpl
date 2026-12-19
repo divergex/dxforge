@@ -10,6 +10,7 @@ volumes:
   openbao-data:
   registry-data:
   registry-auth:
+  redis-data:
 
 # credentials come from secrets/compose.env, which forge derives from ./secrets on
 # every invocation; a .env here overrides
@@ -21,7 +22,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-forge}
       POSTGRES_DB: ${POSTGRES_DB:-forge}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run forge init first}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run forge create first}
     ports:
       - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
     volumes:
@@ -37,8 +38,8 @@ services:
   minio:
     image: cgr.dev/chainguard/minio@sha256:25bc63a89475bc494bfbce9bbeddb0421aece3f3968d77c809db5104d07b4545
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run forge init first}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run forge init first}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run forge create first}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run forge create first}
     command: server /data --console-address ":9001"
     ports:
       - '127.0.0.1:${MINIO_API_PORT:-9000}:9000'
@@ -58,8 +59,8 @@ services:
     environment:
       APP_UID: ${APP_UID:-1000}
       APP_GID: ${APP_GID:-1000}
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run forge init first}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run forge init first}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run forge create first}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run forge create first}
     volumes:
       - ./bootstrap/minio:/scripts:ro,z
       - ./secrets:/secrets:z
@@ -149,8 +150,8 @@ services:
     environment:
       FORGE_STACK_DIR: /stack
       POSTGRES_APP_USER: ${POSTGRES_APP_USER:-forge_app}
-      FORGE_MIGRATE_URL: postgresql+psycopg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:?run forge init first}@postgres:5432/${POSTGRES_DB:-forge}
-      FORGE_DATABASE_URL: postgresql+psycopg://${POSTGRES_APP_USER:-forge_app}:${POSTGRES_APP_PASSWORD:?run forge init first}@postgres:5432/${POSTGRES_DB:-forge}
+      FORGE_MIGRATE_URL: postgresql+psycopg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:?run forge create first}@postgres:5432/${POSTGRES_DB:-forge}
+      FORGE_DATABASE_URL: postgresql+psycopg://${POSTGRES_APP_USER:-forge_app}:${POSTGRES_APP_PASSWORD:?run forge create first}@postgres:5432/${POSTGRES_DB:-forge}
     volumes:
       - ./:/stack:ro,z
     networks:
@@ -166,9 +167,40 @@ services:
         condition: service_completed_successfully
     environment:
       FORGE_STACK_DIR: /stack
-      FORGE_MIGRATE_URL: postgresql+psycopg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:?run forge init first}@postgres:5432/${POSTGRES_DB:-forge}
+      FORGE_MIGRATE_URL: postgresql+psycopg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:?run forge create first}@postgres:5432/${POSTGRES_DB:-forge}
     volumes:
       - ./:/stack:ro,z
     networks:
       - backend
     command: ['migrate']
+
+  # Optional service mesh (`forge up --mesh`), run from the dxcore image. Registrations
+  # persist in redis. Services have to renew them (heartbeat) within MESH_TTL_SECONDS or
+  # they are dropped; set it very high to never expire. The mesh's --health-check is left
+  # off: it probes from inside the container, where a service registered as 127.0.0.1
+  # (a host process) is not reachable.
+  redis:
+    profiles: ['mesh']
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redis-data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mesh:
+    profiles: ['mesh']
+    image: ${DXCORE_MESH_IMAGE:-ghcr.io/divergex/dxcore-mesh:latest}
+    command: ['--backend', 'redis://redis:6379/0', '--ttl', '${MESH_TTL_SECONDS:-60}']
+    ports:
+      - '127.0.0.1:${MESH_PORT:-8080}:8080'
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - backend
