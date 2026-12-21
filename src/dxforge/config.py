@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     supervisor_stale_seconds: float = 60.0
     health_check_interval_seconds: float = 5.0
     stop_grace_seconds: float = 10.0
+    # RLIMIT_AS of a host process, in MiB. Applied when the supervisor runs as root.
+    host_memory_limit_mb: int = 256
+    # True: a host process inherits the worker's environment (minus FORGE_*). False: it gets
+    # a fixed minimal environment plus the function's own settings and secrets.
+    host_inherit_environment: bool = True
     mesh_url: str = ""
     serve_web: bool = True
 

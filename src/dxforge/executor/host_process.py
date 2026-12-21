@@ -14,6 +14,7 @@ from typing import IO
 
 import httpx
 
+from dxforge.config import settings
 from dxforge.executor.environment import child_environment
 
 NOBODY_UID = 65534
@@ -34,10 +35,26 @@ def sandbox_preexec() -> None:
         os.setgroups([])
         os.setgid(NOBODY_GID)
         os.setuid(NOBODY_UID)
-        resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024, 256 * 1024 * 1024))
+        limit = settings.host_memory_limit_mb * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
         resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
     # After setuid: a credential change clears the parent-death signal.
     _set_parent_death_signal()
+
+
+def sandbox_environment(cwd: Path) -> dict[str, str]:
+    """A fixed minimal environment, never the worker's (which holds the stack's secrets).
+    BLAS pools get one thread: their per-thread buffers reserve address space far beyond
+    RLIMIT_AS."""
+    return {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(cwd.absolute()),
+        "LANG": "C.UTF-8",
+        "PYTHONUNBUFFERED": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+    }
 
 
 def spawn(
@@ -47,11 +64,18 @@ def spawn(
     stderr: IO[bytes],
     env: Mapping[str, str] | None = None,
 ) -> "subprocess.Popen[bytes]":
-    """Own session + process group so the whole tree can be signalled."""
+    """Own session + process group so the whole tree can be signalled. The environment is
+    the worker's minus FORGE_*, or with host_inherit_environment off sandbox_environment(cwd),
+    plus env (the function's declared settings and secrets)."""
+    run_env = (
+        child_environment(env)
+        if settings.host_inherit_environment
+        else {**sandbox_environment(cwd), **(env or {})}
+    )
     return subprocess.Popen(
         command,
         cwd=cwd,
-        env=child_environment(env),
+        env=run_env,
         stdin=subprocess.DEVNULL,
         stdout=stdout,
         stderr=stderr,
