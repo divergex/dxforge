@@ -9,6 +9,7 @@ from typing import override
 
 import pytest
 
+from dxforge.config import Settings, settings
 from dxforge.executor import host_process
 from dxforge.executor.host_process import Outcome
 
@@ -142,3 +143,29 @@ def test_child_dies_with_its_supervisor(tmp_path: Path) -> None:
     while time.monotonic() < deadline and not _gone(child):
         time.sleep(0.05)
     assert _gone(child)
+
+
+def test_the_host_settings_default_to_the_current_behaviour() -> None:
+    fields = Settings.model_fields
+    assert fields["host_memory_limit_mb"].default == 256
+    assert fields["host_inherit_environment"].default is True
+
+
+def test_the_memory_limit_is_the_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    limits: dict[int, tuple[int, int]] = {}
+
+    def record(which: int, value: tuple[int, int]) -> None:
+        limits[which] = value
+
+    monkeypatch.setattr(settings, "host_memory_limit_mb", 2048)
+    monkeypatch.setattr(host_process.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(host_process.os, "setgroups", lambda _groups: None)
+    monkeypatch.setattr(host_process.os, "setgid", lambda _gid: None)
+    monkeypatch.setattr(host_process.os, "setuid", lambda _uid: None)
+    monkeypatch.setattr(host_process.resource, "setrlimit", record)
+    monkeypatch.setattr(host_process, "_set_parent_death_signal", lambda: None)
+
+    host_process.sandbox_preexec()
+
+    limit = 2048 * 1024 * 1024
+    assert limits[host_process.resource.RLIMIT_AS] == (limit, limit)

@@ -48,6 +48,8 @@ The API and the worker read `FORGE_*` variables, or a `.env` file in the directo
 | `FORGE_DATABASE_URL` | Connection string of the application role. |
 | `FORGE_MESH_URL` | Where the platform registers the [docker services](./services.mdx#docker-services) it runs, for example `http://127.0.0.1:8080`. |
 | `FORGE_BAO_INGEST_TOKEN`, `FORGE_BAO_EXEC_TOKEN` | Tokens of the API and of the worker. |
+| `FORGE_HOST_MEMORY_LIMIT_MB` | Address-space limit of a process on the `host` executor, in MiB (default `256`). Applied when the worker runs as root. numpy, pandas and polars reserve far more address space than they use, so raise it for strategies that import them. |
+| `FORGE_HOST_INHERIT_ENVIRONMENT` | `true` (default): a `host` process inherits the worker's environment, except `FORGE_*`. `false`: it gets only `PATH`, `HOME`, `LANG`, `PYTHONUNBUFFERED` and one-thread BLAS limits, plus the function's own [settings and secrets](./connecting.mdx#declare-the-settings). |
 
 ## Run the API and a worker
 
